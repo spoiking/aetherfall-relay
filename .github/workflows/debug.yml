@@ -7,13 +7,14 @@ jobs:
   dbg:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe
+      - name: Probe sizes
         run: |
           SRC='https://drive.usercontent.google.com/download?id=1kzr5xNIezRPlFHVDQrV1P6B7nNScS_R2&export=download&confirm=t'
-          echo "=== headers (range 0-1023) ==="
-          curl -sS -L -D - -o probe.bin -r 0-1023 "$SRC" | head -40
-          echo "=== size ==="
-          stat -c%s probe.bin
-          echo "=== body head ==="
-          head -c 1500 probe.bin
-          echo
+          for sz in 268435456 536870912 1073741824 1900000000; do
+            end=$((sz-1))
+            out=$(curl -sS -L -o s.bin -w "%{http_code} dl=%{size_download} speed=%{speed_download}" -r 0-$end "$SRC")
+            real=$(stat -c%s s.bin)
+            echo "range=$sz => $out real=$real"
+            head -c 120 s.bin | tr -d '\0' | head -3
+            echo "---"
+          done
