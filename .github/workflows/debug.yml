@@ -5,13 +5,32 @@ permissions:
   contents: read
 jobs:
   dbg:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - name: Body
+      - name: Install WARP
+        run: |
+          sudo mkdir -p /usr/share/keyrings
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(. /etc/os-release && echo $VERSION_CODENAME) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          sudo apt-get update -qq
+          sudo apt-get install -y cloudflare-warp
+      - name: Connect WARP
+        run: |
+          sudo systemctl start warp-svc || (sudo nohup warp-svc > /tmp/warp.log 2>&1 & sleep 5)
+          sleep 3
+          warp-cli --accept-tos registration new || true
+          warp-cli --accept-tos mode proxy || true
+          warp-cli --accept-tos proxy port 40000 || true
+          warp-cli --accept-tos connect || true
+          sleep 10
+          echo "== trace direct =="
+          curl -s --max-time 15 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|warp|loc)=' || echo "trace fail"
+          echo "== trace via proxy =="
+          curl -s --max-time 15 --proxy http://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|warp|loc)=' || echo "trace via proxy fail"
+      - name: Probe GDrive via WARP
         run: |
           SRC='https://drive.usercontent.google.com/download?id=1kzr5xNIezRPlFHVDQrV1P6B7nNScS_R2&export=download&confirm=t'
-          curl -sS -L -o s.bin -r 0-268435455 "$SRC"
-          echo "size=$(stat -c%s s.bin)"
-          echo "----- body -----"
-          cat s.bin
-          echo "----- end -----"
+          for i in 1 2; do
+            curl -sS -L --proxy http://127.0.0.1:40000 -o s.bin -w "code=%{http_code} dl=%{size_download} speed=%{speed_download}\n" -r 0-268435455 "$SRC"
+            echo "real=$(stat -c%s s.bin)"; head -c 100 s.bin | tr -d '\0' | head -2
+          done
